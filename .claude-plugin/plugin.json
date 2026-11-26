@@ -1,6 +1,6 @@
 {
   "name": "cache-maxxing",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Shows how long Claude's chat memory (prompt cache) stays active and what your next message costs, asks before an expensive message, keeps the cache warm while you are away when you ask, and compacts big unfinished chats on its own before that memory expires",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -86,6 +86,26 @@
       "title": "Keepwarm: usage limit (%)",
       "description": "Keepwarm stops at this much of your 5-hour or weekly usage limit, so pings never eat the last of it.",
       "default": 93
+    },
+    "titleBadges": {
+      "type": "string",
+      "title": "Title badges",
+      "description": "on puts 🔥 in front of the chat's title while keepwarm runs, then 🟢 while the cache is warm or 🟡 when it is about to expire; nothing once it has expired. off leaves the title alone.",
+      "options": [
+        "on",
+        "off"
+      ],
+      "default": "on"
+    },
+    "keepAwake": {
+      "type": "string",
+      "title": "Keepwarm: keep the Mac awake (Amphetamine)",
+      "description": "on keeps the Mac awake with the Amphetamine app while keepwarm runs, so the pings still go out. Needs Amphetamine installed (macOS only).",
+      "options": [
+        "off",
+        "on"
+      ],
+      "default": "off"
     }
   },
   "author": {

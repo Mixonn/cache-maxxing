@@ -1273,3 +1273,143 @@ test('keepwarm: /clear ends the window with its chat', async ($, on) => {
   await k.clock.advance(55 * MIN)
   expect(k.forks.length).toBe(0)
 })
+
+// --- session title badges and Amphetamine (0.9.0) -------------------------------------------
+// The transcript on disk (its title rows), Claude Code's /rename, and the shell beneath Amphetamine.
+const TITLED_TRANSCRIPT = '/Users/x/.claude/projects/p/chat-1.jsonl'
+function titleEngine(on: On, opts: { title?: string | null; renameRefusals?: number } = {}) {
+  const k = warmEngine(on)
+  let file = ['{"type":"user","message":"make the tests pass"}', ...(opts.title === null ? [] : [JSON.stringify({ type: 'custom-title', customTitle: opts.title ?? 'Fix the parser', sessionId: 'chat-1' })])].join('\n') + '\n'
+  const renames: string[] = []
+  const shell: string[][] = []
+  on('fs.stat', (_, e) => {
+    if ((e as { path: string }).path !== TITLED_TRANSCRIPT) throw new Error('no such file')
+    return { value: { size: file.length, isFile: true, isDirectory: false } } as never
+  })
+  on('fs.read', (_, e) => {
+    const { path, offset = 0, length } = e as { path: string; offset?: number; length?: number }
+    if (path !== TITLED_TRANSCRIPT) throw new Error('unexpected read')
+    return { value: file.slice(offset, length === undefined ? undefined : offset + length) } as never
+  })
+  on('command.run', { command: 'rename' }, (_, e) => {
+    if (renames.length < (opts.renameRefusals ?? 0) && renames.push('(refused)')) throw new Error('busy')
+    const title = (e as { args: string }).args
+    renames.push(title)
+    file += JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 'chat-1' }) + '\n'
+    return { text: `Session renamed to: ${title}` }
+  })
+  on('process.run', (_, e) => {
+    const argv = (e as { argv: string[] }).argv
+    shell.push(argv)
+    return { value: { exitCode: 0, stdout: argv[0] === '/bin/sh' ? '4242\n' : '', stderr: '' } } as never
+  })
+  return {
+    ...k,
+    renames: () => renames.filter(r => r !== '(refused)'),
+    shell,
+    setTitle(title: string) { file += JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 'chat-1' }) + '\n' },
+  }
+}
+async function startWithTranscript($: Dollar) {
+  await start($)
+  await $.classic.SessionStart({ source: 'startup', session_id: 'chat-1', transcript_path: TITLED_TRANSCRIPT } as never)
+}
+
+test('title badges: 🟢 after a reply, 🟡 before expiry, nothing once expired; renamed only when they change', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.clock.advance(5_000)
+  expect(t.renames()).toEqual([]) // no reply yet: no badge
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(2_000)
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
+  await t.clock.advance(44 * MIN) // still green: no second rename
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
+  await t.clock.advance(2 * MIN)
+  expect(t.renames()).toEqual(['🟢 Fix the parser', '🟡 Fix the parser'])
+  await t.clock.advance(15 * MIN)
+  expect(t.renames()).toEqual(['🟢 Fix the parser', '🟡 Fix the parser', 'Fix the parser'])
+})
+
+test('title badges: keepwarm puts 🔥 in front, and taking it off leaves the cache badge', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 300_000, write: 0 })
+  await t.clock.advance(2_000)
+  await warmCmd($)
+  await t.clock.advance(2_000)
+  expect(t.renames().at(-1)).toBe('🔥🟢 Fix the parser')
+  await warmCmd($, 'off')
+  await t.clock.advance(2_000)
+  expect(t.renames().at(-1)).toBe('🟢 Fix the parser')
+})
+
+test('title badges: a rename of the user\'s own is kept; no title yet or a refused /rename is tried again later', async ($, on) => {
+  const t = titleEngine(on, { title: null, renameRefusals: 1 })
+  await startWithTranscript($)
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(2_000)
+  expect(t.renames()).toEqual([]) // a fresh chat has no title yet
+  t.setTitle('Parser work')
+  await t.clock.advance(16_000) // the title appears; the first /rename is refused
+  expect(t.renames()).toEqual([])
+  await t.clock.advance(16_000)
+  expect(t.renames()).toEqual(['🟢 Parser work'])
+  t.setTitle('🟢 Parser, round two') // the user renamed it, badge and all
+  await t.clock.advance(46 * MIN)
+  expect(t.renames().at(-1)).toBe('🟡 Parser, round two')
+})
+
+test('title badges: closing the chat takes them off; /clear does not rename the chat that follows', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(2_000)
+  await $.session.end({ sessionId: 'chat-1', reason: 'clear' } as never)
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
+  await start($)
+  await $.classic.SessionStart({ source: 'resume', session_id: 'chat-1', transcript_path: TITLED_TRANSCRIPT } as never)
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(2_000)
+  await $.session.end({ sessionId: 'chat-1', reason: 'prompt_input_exit' } as never)
+  expect(t.renames().at(-1)).toBe('Fix the parser')
+})
+
+test('title badges off: the title is never touched', { options: { titleBadges: 'off' } }, async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(70 * MIN)
+  expect(t.renames()).toEqual([])
+})
+
+test('Amphetamine: off by default, keepwarm runs no shell at all', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 300_000, write: 0 })
+  await warmCmd($)
+  await warmCmd($, 'off')
+  expect(t.shell).toEqual([])
+})
+
+test('Amphetamine on: keepwarm holds the Mac awake for its window and lets go when it stops', { options: { keepAwake: 'on' } }, async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 300_000, write: 0 })
+  await warmCmd($)
+  const script = (argv: string[]) => argv.slice(2)
+  expect(t.shell.filter(a => a[0] === '/bin/bash').map(script)).toEqual([['set', 'chat-1.keepwarm', 'busy', '4242']])
+  expect(t.shell.find(a => a[0] === '/bin/bash')![1]).toMatch(/\/scripts\/amphetamine-sync\.sh$/)
+  await warmCmd($) // a restarted window holds nothing twice
+  await warmCmd($, 'off')
+  expect(t.shell.filter(a => a[0] === '/bin/bash').map(script)).toEqual([['set', 'chat-1.keepwarm', 'busy', '4242'], ['drop', 'chat-1.keepwarm']])
+})
+
+test('Amphetamine on: the chat ending lets go too', { options: { keepAwake: 'on' } }, async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await t.reply($, { read: 300_000, write: 0 })
+  await warmCmd($)
+  await $.session.end({ sessionId: 'chat-1', reason: 'clear' } as never)
+  expect(t.shell.filter(a => a[0] === '/bin/bash').map(a => a[2])).toEqual(['set', 'drop'])
+})

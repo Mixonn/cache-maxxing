@@ -14,6 +14,8 @@ export type Settings = {
   sendGuard: 'ask' | 'warn'
   keepWarmHours: number
   keepWarmLimitPercent: number
+  titleBadges: boolean
+  keepAwake: boolean
 }
 
 export const DEFAULTS: Settings = {
@@ -28,6 +30,8 @@ export const DEFAULTS: Settings = {
   sendGuard: 'ask',
   keepWarmHours: 8,
   keepWarmLimitPercent: 93,
+  titleBadges: true,
+  keepAwake: false, // Amphetamine is not on every Mac: off unless asked for
 }
 
 // USD per million tokens: [input, cache read], keyed by exact family-version.
@@ -425,6 +429,47 @@ export function keepWarmStopped(reason: string, w: Warm): string {
   return `cache-maxxing: keepwarm stopped, ${reason} (${w.pings ? `${w.pings} ping${w.pings === 1 ? '' : 's'}, ${money(w.usd)}` : 'no pings'}).`
 }
 
+// --- session title badges (0.9.0) ----------------------------------------------------
+// The chat's title starts with 🔥 while keepwarm runs, then 🟢 while the cache is warm or 🟡 while it
+// is about to expire; an expired cache (🟠, 🔴) or no reply yet adds nothing.
+const TITLE_BADGES = /^(?:\s|\uFE0F|🔥|🟢|🟡)+/u
+
+/** The badges the title should start with now ('' for none). */
+export function titleBadges(light: Light | null, isWarm: boolean): string {
+  return `${isWarm ? '🔥' : ''}${light === 'green' ? '🟢' : light === 'yellow' ? '🟡' : ''}`
+}
+
+/** The title without any badges this plugin put in front of it. */
+export function bareTitle(title: string): string {
+  return title.replace(TITLE_BADGES, '').trim()
+}
+
+export function badgedTitle(bare: string, badges: string): string {
+  return badges ? `${badges} ${bare}` : bare
+}
+
+/**
+ * The chat's current title, from the end of its transcript: the last `custom-title` (a rename, the
+ * desktop app's own title), else the last `ai-title`. The first line of a tail may be cut: skipped.
+ */
+export function lastTitle(tail: string): string | undefined {
+  let ai: string | undefined
+  const lines = tail.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    const isCustom = line.includes('"type":"custom-title"')
+    if (!isCustom && (ai !== undefined || !line.includes('"type":"ai-title"'))) continue
+    try {
+      const o = JSON.parse(line) as { customTitle?: unknown; aiTitle?: unknown }
+      if (isCustom && typeof o.customTitle === 'string' && o.customTitle.trim()) return o.customTitle
+      if (!isCustom && typeof o.aiTitle === 'string' && o.aiTitle.trim()) ai = o.aiTitle
+    } catch {
+      // a line cut by the tail's start
+    }
+  }
+  return ai
+}
+
 // Fills in a record for a chat this plugin never saw reply (older chats), from
 // what Claude Code says at session start. Nothing is learned from it (read/write 0).
 export function fromSessionStart(
@@ -452,6 +497,8 @@ export function readSettings(o: Record<string, unknown>): Settings {
     sendGuard: o.sendGuard === 'warn' ? 'warn' : 'ask',
     keepWarmHours: Math.min(48, num(o.keepWarmHours, DEFAULTS.keepWarmHours)),
     keepWarmLimitPercent: num(o.keepWarmLimitPercent, DEFAULTS.keepWarmLimitPercent),
+    titleBadges: o.titleBadges !== 'off',
+    keepAwake: o.keepAwake === 'on',
   }
 }
 

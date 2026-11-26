@@ -10,10 +10,11 @@ cd "$(dirname "$0")/.."
 DEST=.claude/skills/cache-maxxing-dev
 
 mkdir -p "$DEST"
-rm -rf "$DEST/hooks" "$DEST/types" "$DEST/tests"
+rm -rf "$DEST/hooks" "$DEST/types" "$DEST/tests" "$DEST/scripts"
 mkdir -p "$DEST/.claude-plugin"
 cp .claude-plugin/plugin.json "$DEST/.claude-plugin/plugin.json"
 cp -R hooks types tests "$DEST/"
+mkdir -p "$DEST/scripts" && cp scripts/amphetamine-sync.sh "$DEST/scripts/"
 
 # Rename: the manifest, the state owner in code and contract, and test references.
 sed -i '' 's/"name": "cache-maxxing"/"name": "cache-maxxing-dev"/' "$DEST/.claude-plugin/plugin.json"

@@ -5,7 +5,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Rec } from '../types'
 import { guardQuestion, isWarmPing, keepWarmStep, keepWarmStopped, parseWarmArg, pingUsd, warmChoices, warmLine } from '../hooks/logic'
 import type { Warm } from '../hooks/logic'
-import { DEFAULTS, HAIKU_ESTIMATE, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, readSettings, PRICES_DATE, addStats, clock, costs, decide, emptyStats, fromSessionStart, handoffSaving, haikuUsd, money, newerVersion, priceOf, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, isDevCopy, isNewModel, sumStats, tokens, ttlFor, ttlFromUsage, validatePrices } from '../hooks/logic'
+import { DEFAULTS, HAIKU_ESTIMATE, badgedTitle, bareTitle, lastTitle, titleBadges, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, readSettings, PRICES_DATE, addStats, clock, costs, decide, emptyStats, fromSessionStart, handoffSaving, haikuUsd, money, newerVersion, priceOf, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, isDevCopy, isNewModel, sumStats, tokens, ttlFor, ttlFromUsage, validatePrices } from '../hooks/logic'
 import { savingsLine } from '../hooks/handoff'
 
 const MIN = 60_000
@@ -509,4 +509,46 @@ test('keepwarm: settings default to 8 hours and 93%', async () => {
   expect(readSettings({})).toMatchObject({ keepWarmHours: 8, keepWarmLimitPercent: 93 })
   expect(readSettings({ keepWarmHours: '4', keepWarmLimitPercent: 85 })).toMatchObject({ keepWarmHours: 4, keepWarmLimitPercent: 85 })
   expect(readSettings({ keepWarmHours: 100 }).keepWarmHours).toBe(48)
+})
+
+// --- session title badges (0.9.0) ------------------------------------------------------
+test('title badges: 🔥 while keepwarm runs, then 🟢 warm or 🟡 about to expire; nothing once expired', () => {
+  expect(titleBadges('green', false)).toBe('🟢')
+  expect(titleBadges('yellow', false)).toBe('🟡')
+  expect(titleBadges('orange', false)).toBe('')
+  expect(titleBadges('red', false)).toBe('')
+  expect(titleBadges(null, false)).toBe('')
+  expect(titleBadges('green', true)).toBe('🔥🟢')
+  expect(titleBadges('yellow', true)).toBe('🔥🟡')
+  expect(titleBadges('red', true)).toBe('🔥')
+})
+
+test('title badges: the bare title loses only the badges in front; a badged title puts them back', () => {
+  expect(bareTitle('🔥🟢 Fix the login')).toBe('Fix the login')
+  expect(bareTitle('🟡 Fix the login')).toBe('Fix the login')
+  expect(bareTitle('🔥 🟢  Fix the 🔥 login')).toBe('Fix the 🔥 login')
+  expect(bareTitle('Fix the login')).toBe('Fix the login')
+  expect(bareTitle('🟢')).toBe('')
+  expect(badgedTitle('Fix the login', '🔥🟡')).toBe('🔥🟡 Fix the login')
+  expect(badgedTitle('Fix the login', '')).toBe('Fix the login')
+})
+
+test('title badges: the current title is the last custom-title in the tail, else the last ai-title', () => {
+  const line = (o: object) => JSON.stringify(o)
+  const tail = [
+    'ut":"cut off at the tail\'s start","type":"custom-title"}',
+    line({ type: 'ai-title', aiTitle: 'Old AI title', sessionId: 's' }),
+    line({ type: 'user', message: 'the words "type":"custom-title" in a message are no title' }),
+    line({ type: 'custom-title', customTitle: '🟢 Named by the app', sessionId: 's' }),
+    line({ type: 'ai-title', aiTitle: 'Newer AI title', sessionId: 's' }),
+    '',
+  ].join('\n')
+  expect(lastTitle(tail)).toBe('🟢 Named by the app')
+  expect(lastTitle([line({ type: 'ai-title', aiTitle: 'First' }), line({ type: 'ai-title', aiTitle: 'Second' })].join('\n'))).toBe('Second')
+  expect(lastTitle(line({ type: 'user', message: 'hi' }))).toBe(undefined)
+})
+
+test('title badges and Amphetamine: badges on by default, Amphetamine off unless asked for', () => {
+  expect(readSettings({})).toMatchObject({ titleBadges: true, keepAwake: false })
+  expect(readSettings({ titleBadges: 'off', keepAwake: 'on' })).toMatchObject({ titleBadges: false, keepAwake: true })
 })

@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.0] - fork: title badges and a Mac that stays awake
+
+### Added
+- **Title badges.** The chat's title starts with 🔥 while keepwarm runs, and 🟢 while the cache is warm or 🟡 when it is about to expire; an expired cache shows nothing. Renamed with Claude Code's own `/rename`, only when the badges change, with no "renamed" line in the chat; a name of your own is kept behind the badges. Setting **Title badges** (on).
+- **Keepwarm keeps the Mac awake.** With **Keepwarm: keep the Mac awake (Amphetamine)** on, a keepwarm window holds an Amphetamine session and lets it go when it stops. It shares `amphetamine-keeper`'s script and state folder, so both plugins work side by side. Off by default: Amphetamine is not on every Mac.
+
 ## [0.8.0] - fork: keepwarm and a question before an expensive message
 
 ### Added

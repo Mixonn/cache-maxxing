@@ -7,7 +7,7 @@ import type { Rec } from '../types'
 import { assembleBrief, briefPrompt, extractFacts, handoffPath, isValidBrief, parseSkill, renderTranscript, savingsLine, seedLine, transcriptGuess } from './handoff'
 import type { Numbers } from './handoff'
 import { COMPACT_INSTRUCTIONS, JUDGE_CLOSING, JUDGE_SYSTEM, PRICES_DATE, WAITING, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, isDevCopy, addStats, bundledPrices, costs, decide, fromSessionStart, haikuUsd, handoffSaving, newerVersion, priceOf, readSettings, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, sumStats, ttlFor, ttlFromUsage, validatePrices } from './logic'
-import { DONT_SEND, GUARD_CLOSED, GUARD_NOT_SENT, PING_LEAD_MS, PING_PROMPT, guardQuestion, isWarmPing, keepWarmStep, keepWarmStopped, money, parseWarmArg, pingUsd, span, tokens, warmChoices, warmLine } from './logic'
+import { DONT_SEND, GUARD_CLOSED, GUARD_NOT_SENT, PING_LEAD_MS, PING_PROMPT, badgedTitle, bareTitle, guardQuestion, isWarmPing, keepWarmStep, keepWarmStopped, money, parseWarmArg, lastTitle, pingUsd, span, titleBadges, tokens, warmChoices, warmLine } from './logic'
 import type { LimitReading, Settings, Stats, Warm } from './logic'
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000 // saved chats older than this are pruned; an older chat refills on resume
@@ -363,6 +363,83 @@ async function pressHandoff($: EngineInterface, settings: Settings) {
   }
 }
 
+// --- Amphetamine while keepwarm runs (0.9.0, setting keepAwake) ---------------------------
+// A sleeping Mac sends no pings. scripts/amphetamine-sync.sh is amphetamine-keeper's script: this
+// chat's "<id>.keepwarm" entry counts as busy for as long as the window runs, so Amphetamine stays on.
+let isKeepAwake = false // the setting, read once in register
+let awakeId: string | undefined // the entry this chat holds, dropped when keepwarm stops
+let enginePid: string | undefined
+
+async function amphetamine($: EngineInterface, args: string[]) {
+  const run = await $.process.run(['/bin/bash', `${$.plugin.root}/scripts/amphetamine-sync.sh`, ...args], { timeoutMs: 20_000 })
+  if (run.exitCode !== 0) $.ui.log(`cache-maxxing: amphetamine ${args[0]} exit ${run.exitCode}: ${run.stderr.slice(0, 200)}`, { to: 'debug' })
+}
+
+async function holdAwake($: EngineInterface) {
+  if (!isKeepAwake || awakeId) return
+  try {
+    awakeId = `${await $.session.id()}.keepwarm`
+    // the shell's parent is the engine: the entry dies with it, so a crash never keeps the Mac awake
+    enginePid ??= (await $.process.run(['/bin/sh', '-c', 'echo $PPID'])).stdout.trim()
+    await amphetamine($, ['set', awakeId, 'busy', enginePid])
+  } catch (err) {
+    $.ui.log(`cache-maxxing: amphetamine not held: ${String(err)}`, { to: 'debug' })
+  }
+}
+
+async function releaseAwake($: EngineInterface) {
+  const id = awakeId
+  if (!id) return
+  awakeId = undefined
+  await amphetamine($, ['drop', id]).catch((err: unknown) => $.ui.log(`cache-maxxing: amphetamine not released: ${String(err)}`, { to: 'debug' }))
+}
+
+// --- session title badges (0.9.0, setting titleBadges) ------------------------------------
+// 🔥 while keepwarm runs, 🟢/🟡 while the cache is warm/about to expire, in front of the chat's title.
+// Renamed with Claude Code's own /rename, only when the badges change; the title itself is read from
+// the transcript's end each time, so a rename of the user's own (or the app's) is kept.
+const TITLE_TAIL = 1024 * 1024 // the title is written again every few turns: the last MiB holds it
+const TITLE_RETRY_MS = 15_000 // no title yet, or /rename refused (a turn is starting): try again later
+let titleShown: string | undefined // the badges on the title now, as this process last set them
+let titleTriedAt = 0
+let isTitleBusy = false
+
+async function currentTitle($: EngineInterface): Promise<string | undefined> {
+  const path = transcriptPath ?? transcriptGuess(await $.session.cwd(), await $.session.id(), await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))
+  const size = (await $.fs.stat(path).catch(() => undefined))?.size ?? 0
+  if (!size) return undefined
+  const offset = Math.max(0, size - TITLE_TAIL)
+  return lastTitle(String(await $.fs.read(path, { offset, length: size - offset })))
+}
+
+/** Puts `badges` in front of the title; true once the title carries them. */
+async function badgeTitle($: EngineInterface, badges: string): Promise<boolean> {
+  const title = await currentTitle($)
+  const bare = title && bareTitle(title)
+  if (!title || !bare) return false // no title yet (a fresh chat): the next try picks it up
+  const want = badgedTitle(bare, badges)
+  if (want !== title) await $.command.run({ command: 'rename', args: want })
+  return true
+}
+
+async function syncTitle($: EngineInterface, badges: string) {
+  if (badges === titleShown || isTitleBusy) return
+  const now = await $.clock.now()
+  if (now - titleTriedAt < TITLE_RETRY_MS) return
+  isTitleBusy = true
+  try {
+    if (await badgeTitle($, badges)) {
+      titleShown = badges
+      titleTriedAt = 0
+    } else titleTriedAt = now
+  } catch (err) {
+    titleTriedAt = now
+    $.ui.log(`cache-maxxing: title not renamed: ${String(err)}`, { to: 'debug' })
+  } finally {
+    isTitleBusy = false
+  }
+}
+
 // --- keepwarm (0.8.0) ------------------------------------------------------------------
 // One tool-less fork of the chat (cache-tax's mechanism), ten minutes before the cache expires:
 // it reads the cache, which restarts its hour. The only $.model.fork in this plugin.
@@ -387,6 +464,7 @@ async function startWarm($: EngineInterface, ms: number, settings: Settings): Pr
   await update($, warm, () => w)
   warmRetries = 0
   warmNextTryAt = 0
+  await holdAwake($)
   const usd = pingEstimate(rec)
   const each = usd !== null && settings.costStyle === 'dollars' ? `, each ≈ ${money(usd)}` : ''
   return `cache-maxxing: keepwarm on for ${span(ms)}. A ping ${span(PING_LEAD_MS)} before the cache expires keeps it warm${each}. It stops early when the work looks finished or your usage limit reaches ${settings.keepWarmLimitPercent}%.`
@@ -399,6 +477,7 @@ async function stopWarm($: EngineInterface, reason: string, quiet = false): Prom
   await update($, warm, () => null)
   warmRetries = 0
   warmNextTryAt = 0
+  await releaseAwake($)
   const text = keepWarmStopped(reason, w)
   $.ui.log(text, { to: 'debug' })
   if (!quiet) $.ui.toast(text)
@@ -463,6 +542,7 @@ async function pressWarm($: EngineInterface, settings: Settings) {
 
 export const register: Register = (on, options) => {
   const settings = readSettings(options as Record<string, unknown>)
+  isKeepAwake = settings.keepAwake
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive !== false
@@ -490,6 +570,7 @@ export const register: Register = (on, options) => {
           if (now && now.at === rec.at) await $.store.set(`cmx:${await $.session.id()}`, now).catch(() => {})
         }
         const w = await read($, warm)
+        if (settings.titleBadges && (await isChat($))) void syncTitle($, titleBadges(v.light, !!w))
         if ((!settings.autoCompact && !w) || !(await isChat($))) return
         if (at - readingAt >= SHARED_READING_MS) {
           readingAt = at
@@ -679,6 +760,13 @@ export const register: Register = (on, options) => {
     await update($, last, () => null)
     await stopWarm($, 'the chat ended', true).catch(() => {}) // a window belongs to its chat
     guardAckFor = undefined
+    // the app closing or /exit: no badge is left behind that nobody keeps up to date. After /clear or a
+    // resume the process already speaks for another chat, so a rename would land on that one.
+    if (settings.titleBadges && titleShown && e.reason !== 'clear' && e.reason !== 'resume') {
+      await Promise.race([badgeTitle($, '').catch(() => false), $.clock.sleep(2_000)])
+    }
+    titleShown = undefined
+    titleTriedAt = 0
     await flush($).catch(() => {})
     return next(e)
   })
@@ -688,6 +776,14 @@ export const register: Register = (on, options) => {
     if (p === 'off') return { text: (await stopWarm($, 'you stopped it', true)) ?? 'cache-maxxing: keepwarm is not on.' }
     if ('error' in p) return { text: `cache-maxxing: /cmaxx-warm takes ${p.error}.` }
     return { text: await startWarm($, p.ms, settings) }
+  })
+
+  // The title badges' own /rename leaves no "renamed" line in the chat; anyone else's rename is untouched.
+  on('command.run', { command: 'rename' }, async ($, e, next) => {
+    const r = await next(e)
+    if (e.origin.kind !== 'plugin' || e.origin.name !== $.plugin.name) return r
+    const { text: _shown, ...quiet } = r
+    return quiet
   })
 
   // a turn's /cmaxx-stats counts are written once, when it ends

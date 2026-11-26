@@ -45,6 +45,8 @@ Claude keeps your chat "warm" only for a while so follow-up messages barely dent
 | 🔔 **One pop-up** | A single warning when a big chat's cache expires. |
 | 🛑 **Ask before an expensive message** | Typing into a 🔴 chat, Claude Code first asks **Send anyway ($2.32)** or **Don't send**. Set it to `warn` for a pop-up only. |
 | 🔥 **Keepwarm** | One click on the bar (or `/cmaxx-warm`) keeps the cache warm while you are away, 8 hours by default. It stops by itself when the work looks finished or your usage limit reaches 93%. |
+| 🏷️ **Title badges** | The chat's title starts with 🔥 while keepwarm runs and 🟢 while the cache is warm, 🟡 when it is about to expire; nothing once it has expired. You see which chats are worth coming back to from the sidebar. |
+| ☕ **Mac stays awake** | Optional: with Amphetamine installed, keepwarm keeps the Mac awake for its window, so the pings still go out. Off by default. |
 | 🗜️ **Auto-compact** | Walk away mid-task: 5 minutes before the cache expires, Haiku judges whether the work is finished, and an unfinished chat is compacted in place. A finished chat is left alone. |
 | 🔄 **`/cmaxx-handoff`** | Haiku (effort: High) writes a briefing of the chat; a fresh chat picks up from it. The expired chat is never resent to the main model. On the 🔴 bar it is also a **🔄 Handoff** button. |
 | 📊 **`/cmaxx-stats`** | Money and tokens saved, cache hit rate, rebuilds paid: for this chat and for all chats. |
@@ -114,6 +116,8 @@ In the plugin's settings, under cache-maxxing:
 | Before an expensive message | ask | `ask`: on the 🔴 bar Claude Code asks Send anyway or Don't send first. `warn`: a pop-up only, the message always goes out. |
 | Keepwarm: default hours | 8 | The window the 🔥 button offers first and `/cmaxx-warm` uses with no argument (up to 48). |
 | Keepwarm: usage limit (%) | 93 | Keepwarm stops at this much of your 5-hour or weekly limit. |
+| Title badges | on | `off` leaves the chat's title alone. |
+| Keepwarm: keep the Mac awake (Amphetamine) | off | `on` keeps the Mac awake with [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) while keepwarm runs. macOS only; Amphetamine must be installed. |
 
 ## Keep it updated
 
@@ -219,12 +223,21 @@ Before the first ping after each of your replies, Haiku judges whether the work 
 | API key, cloud provider or usage credits (5-minute cache) | Refuses to start: a ping every four minutes is not what this is for. |
 | Auto-compact | Does not compact a chat for its expiring cache while keepwarm holds it; its usage-limit trigger still applies. |
 
+### Keeping the Mac awake
+
+A Mac that sleeps sends no pings, and keepwarm stops at wake-up. With **Keepwarm: keep the Mac awake** set to `on`, starting keepwarm records the chat as busy in `~/.claude/amphetamine-keeper/sessions/` and turns on an Amphetamine session; stopping it (by hand, by itself, or with the chat) takes the record away, and Amphetamine is switched off once nothing else holds it. The display may still sleep. The script is `amphetamine-keeper`'s, so where that plugin is installed too, the two share one record and neither ends an Amphetamine session the other still needs; a session you started in Amphetamine yourself is never ended. A chat whose process dies is dropped at the next check.
+
+## Title badges
+
+The chat's title gets up to two badges in front: 🔥 while keepwarm runs, then 🟢 while the cache is warm or 🟡 once it is within the warning time. An expired cache, a reset one or a chat with no reply yet gets none. The title is changed with Claude Code's own `/rename` (no "renamed" line is left in the chat), and only when the badges change: about three times per idle hour. The rest of the title is read from the transcript each time, so renaming the chat yourself is kept: the badges go in front of your name. A brand-new chat gets its badge once it has a title. Closing the chat or the app takes the badges off; after `/clear` the old chat keeps its last badge.
+
 ## Privacy
 
 - **The bar itself sends nothing anywhere.** Everything it shows is worked out on your computer.
 - **Auto-compact calls models by itself, unless you turn it off.** It sends Claude Haiku an abbreviated copy of the chat's last 30 messages (long ones cut, tool output left out) to judge whether the work is finished. If it is not, the chat is compacted exactly as `/compact` would: the chat's own model summarizes it.
 - **Keepwarm calls the chat's own model, only while a window you started runs.** Each ping is a fork of the chat with a fixed one-line prompt, sent to the same model and account as the chat itself; Haiku gets the same abbreviated copy as auto-compact's judgment.
 - **The question before an expensive message** is Claude Code's own dialog; nothing is sent.
+- **Title badges** read the end of the chat's transcript on your computer and rename the chat locally. **Keeping the Mac awake** runs a local script that talks to Amphetamine; nothing is sent.
 - **Two commands reach outside, when you run them:**
   - `/cmaxx-handoff` sends Claude Haiku an abbreviated copy of the chat (the last 120 messages, long ones cut, tool output left out). The briefing is saved in your project under `.claude/handoffs/`, which gets its own `.gitignore`, so briefings are never committed.
   - `/cmaxx-update` downloads this fork's version number (from `Mixonn/cache-maxxing`) and the price list (from the original `5m0k3/cache-maxxing`) and sends nothing. GitHub sees your IP address, as for any download.
@@ -235,7 +248,8 @@ Before the first ping after each of your replies, Haiku judges whether the work 
 - Auto-compact works only for chats open in a running app: a closed chat has no process to run it, and nothing runs while the computer sleeps. A chat that wakes up with an expired cache is left as it is.
 - At the usage-limit trigger, every open unfinished chat compacts at about the same time. Each costs about one normal message, and together they can use up what is left of the window.
 - "Finished" is Haiku's judgment of the last 30 messages. It can be wrong both ways: a finished chat compacted, or an unfinished one left to expire.
-- Keepwarm runs only while the app runs and the computer is awake, and its window lives in memory: a restart ends it.
+- Keepwarm runs only while the app runs and the computer is awake (see Keeping the Mac awake), and its window lives in memory: a restart ends it.
+- Title badges change only while the chat's process runs: a chat the app stopped in the background, or one left by `/clear`, keeps its last badge until you open it again.
 - How a ping's cache read counts against a subscription's 5-hour and weekly limits is not documented; the dollar figures are API list prices. Watch your usage during the first window.
 - If your organization blocks Haiku, `/cmaxx-handoff` writes a facts-only briefing that keeps your last message, and says why.
 - The handoff's saving is an estimate: Haiku's share and a fresh chat's start are taken from measured medians, priced as Claude Haiku 5.5.
