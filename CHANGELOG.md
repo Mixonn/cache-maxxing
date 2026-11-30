@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.1] - fork: title badges wait for an open question
+
+### Fixed
+- A title badge's `/rename` closed the question Claude had just asked: in the desktop app a rename is a message of its own, so the question's buttons stopped working the moment the badge turned 🟢. The badges now wait while the chat's last turn ended on a question that is not answered yet (the app's question with buttons, or an `AskUserQuestion` still open), and catch up once you answer.
+
 ## [0.9.0] - fork: title badges and a Mac that stays awake
 
 ### Added

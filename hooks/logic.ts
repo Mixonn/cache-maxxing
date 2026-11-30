@@ -470,6 +470,45 @@ export function lastTitle(tail: string): string | undefined {
   return ai
 }
 
+type Row = { type?: unknown; isSidechain?: unknown; isMeta?: unknown; message?: { content?: unknown } }
+type Block = { type?: unknown; id?: unknown; tool_use_id?: unknown; name?: unknown; input?: { ask?: unknown } }
+
+/**
+ * Whether the chat waits for the answer to a question Claude asked, from the end of its transcript:
+ * the desktop app's question card (`wrap_up` with an `ask`) since the last thing the user sent, or an
+ * `AskUserQuestion` with no answer yet. A /rename is a message of its own: sent now, it closes that
+ * card and its buttons can no longer be pressed. The first line of a tail may be cut: skipped.
+ */
+export function isQuestionOpen(tail: string): boolean {
+  const answered = new Set<unknown>() // tool calls whose result came back
+  const lines = tail.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue
+    let o: Row
+    try {
+      o = JSON.parse(line) as Row
+    } catch {
+      continue // a line cut by the tail's start
+    }
+    if (o.isSidechain === true || o.isMeta === true) continue
+    const c = o.message?.content
+    const blocks = (Array.isArray(c) ? c : []) as Block[]
+    if (o.type === 'user') {
+      const results = blocks.filter(b => b?.type === 'tool_result')
+      if (!results.length) return false // the user wrote, pressed a button or ran a command since
+      for (const b of results) answered.add(b.tool_use_id)
+    } else if (o.type === 'assistant') {
+      for (const b of blocks) {
+        if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue
+        if (b.name.endsWith('__wrap_up') && typeof b.input?.ask === 'string' && b.input.ask.trim()) return true
+        if (b.name === 'AskUserQuestion' && !answered.has(b.id)) return true
+      }
+    }
+  }
+  return false
+}
+
 // Fills in a record for a chat this plugin never saw reply (older chats), from
 // what Claude Code says at session start. Nothing is learned from it (read/write 0).
 export function fromSessionStart(

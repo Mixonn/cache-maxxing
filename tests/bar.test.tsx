@@ -1308,6 +1308,7 @@ function titleEngine(on: On, opts: { title?: string | null; renameRefusals?: num
     renames: () => renames.filter(r => r !== '(refused)'),
     shell,
     setTitle(title: string) { file += JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 'chat-1' }) + '\n' },
+    append(row: object) { file += JSON.stringify(row) + '\n' },
   }
 }
 async function startWithTranscript($: Dollar) {
@@ -1329,6 +1330,20 @@ test('title badges: 🟢 after a reply, 🟡 before expiry, nothing once expired
   expect(t.renames()).toEqual(['🟢 Fix the parser', '🟡 Fix the parser'])
   await t.clock.advance(15 * MIN)
   expect(t.renames()).toEqual(['🟢 Fix the parser', '🟡 Fix the parser', 'Fix the parser'])
+})
+
+test('title badges: no /rename while the app\'s question card waits for its answer; renamed once it is answered', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  // the reply ends on a question with buttons: a /rename now would close the card
+  t.append({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'w1', name: 'mcp__ccd_turn__wrap_up', input: { recap: 'Three mock-ups.', ask: 'Which one?', actions: [{ label: 'A' }] } }] } })
+  t.append({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'shown' }] } })
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(40_000)
+  expect(t.renames()).toEqual([])
+  t.append({ type: 'user', message: { role: 'user', content: 'A' } }) // the button pressed
+  await t.clock.advance(16_000)
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
 })
 
 test('title badges: keepwarm puts 🔥 in front, and taking it off leaves the cache badge', async ($, on) => {

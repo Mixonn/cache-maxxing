@@ -5,7 +5,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Rec } from '../types'
 import { guardQuestion, isWarmPing, keepWarmStep, keepWarmStopped, parseWarmArg, pingUsd, warmChoices, warmLine } from '../hooks/logic'
 import type { Warm } from '../hooks/logic'
-import { DEFAULTS, HAIKU_ESTIMATE, badgedTitle, bareTitle, lastTitle, titleBadges, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, readSettings, PRICES_DATE, addStats, clock, costs, decide, emptyStats, fromSessionStart, handoffSaving, haikuUsd, money, newerVersion, priceOf, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, isDevCopy, isNewModel, sumStats, tokens, ttlFor, ttlFromUsage, validatePrices } from '../hooks/logic'
+import { DEFAULTS, HAIKU_ESTIMATE, badgedTitle, bareTitle, isQuestionOpen, lastTitle, titleBadges, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, readSettings, PRICES_DATE, addStats, clock, costs, decide, emptyStats, fromSessionStart, handoffSaving, haikuUsd, money, newerVersion, priceOf, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, isDevCopy, isNewModel, sumStats, tokens, ttlFor, ttlFromUsage, validatePrices } from '../hooks/logic'
 import { savingsLine } from '../hooks/handoff'
 
 const MIN = 60_000
@@ -546,6 +546,33 @@ test('title badges: the current title is the last custom-title in the tail, else
   expect(lastTitle(tail)).toBe('🟢 Named by the app')
   expect(lastTitle([line({ type: 'ai-title', aiTitle: 'First' }), line({ type: 'ai-title', aiTitle: 'Second' })].join('\n'))).toBe('Second')
   expect(lastTitle(line({ type: 'user', message: 'hi' }))).toBe(undefined)
+})
+
+test('title badges: a question still waiting for its answer holds the rename (it would close the card)', () => {
+  const line = (o: object) => JSON.stringify(o)
+  const prompt = (text: string) => line({ type: 'user', message: { role: 'user', content: text } })
+  const result = (id: string) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } })
+  const call = (id: string, name: string, input: object) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } })
+  const say = (text: string) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+  const ask = call('w1', 'mcp__ccd_turn__wrap_up', { recap: 'Three mock-ups.', ask: 'Which one?', actions: [{ label: 'A' }, { label: 'C' }] })
+  const turn = [prompt('build the mock-ups'), say('Done.'), ask, result('w1'), say('Here they are.')]
+
+  // the turn ended on the app's question card: nothing typed since
+  expect(isQuestionOpen([...turn, line({ type: 'system', subtype: 'turn_duration' }), ''].join('\n'))).toBe(true)
+  // answered (a button click is a prompt), or a rename of the user's own already closed the card
+  expect(isQuestionOpen([...turn, prompt('A')].join('\n'))).toBe(false)
+  expect(isQuestionOpen([...turn, prompt('<command-name>/rename</command-name>')].join('\n'))).toBe(false)
+  // a wrap-up with a recap alone asks nothing
+  expect(isQuestionOpen([prompt('go'), call('w2', 'mcp__ccd_turn__wrap_up', { recap: 'Done.' }), result('w2'), say('Done.')].join('\n'))).toBe(false)
+  // AskUserQuestion waits until its answer comes back
+  const q = call('q1', 'AskUserQuestion', { questions: [] })
+  expect(isQuestionOpen([prompt('go'), q].join('\n'))).toBe(true)
+  expect(isQuestionOpen([prompt('go'), q, result('q1'), say('Thanks.')].join('\n'))).toBe(false)
+  // a subagent's rows, meta rows and a line cut by the tail's start change nothing
+  const side = line({ type: 'user', isSidechain: true, message: { role: 'user', content: 'subagent task' } })
+  const meta = line({ type: 'user', isMeta: true, message: { role: 'user', content: 'caveat' } })
+  expect(isQuestionOpen(['cut off","type":"user"}', ...turn, side, meta].join('\n'))).toBe(true)
+  expect(isQuestionOpen('')).toBe(false)
 })
 
 test('title badges and Amphetamine: badges on by default, Amphetamine off unless asked for', () => {

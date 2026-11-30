@@ -7,7 +7,7 @@ import type { Rec } from '../types'
 import { assembleBrief, briefPrompt, extractFacts, handoffPath, isValidBrief, parseSkill, renderTranscript, savingsLine, seedLine, transcriptGuess } from './handoff'
 import type { Numbers } from './handoff'
 import { COMPACT_INSTRUCTIONS, JUDGE_CLOSING, JUDGE_SYSTEM, PRICES_DATE, WAITING, autoCompactDue, autoCompactNotice, newerReading, parseJudgment, isDevCopy, addStats, bundledPrices, costs, decide, fromSessionStart, haikuUsd, handoffSaving, newerVersion, priceOf, readSettings, sendWarning, setFreshStart, setPriceOverride, statsFromTranscript, statsText, sumStats, ttlFor, ttlFromUsage, validatePrices } from './logic'
-import { DONT_SEND, GUARD_CLOSED, GUARD_NOT_SENT, PING_LEAD_MS, PING_PROMPT, badgedTitle, bareTitle, guardQuestion, isWarmPing, keepWarmStep, keepWarmStopped, money, parseWarmArg, lastTitle, pingUsd, span, titleBadges, tokens, warmChoices, warmLine } from './logic'
+import { DONT_SEND, GUARD_CLOSED, GUARD_NOT_SENT, PING_LEAD_MS, PING_PROMPT, badgedTitle, bareTitle, guardQuestion, isQuestionOpen, isWarmPing, keepWarmStep, keepWarmStopped, money, parseWarmArg, lastTitle, pingUsd, span, titleBadges, tokens, warmChoices, warmLine } from './logic'
 import type { LimitReading, Settings, Stats, Warm } from './logic'
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000 // saved chats older than this are pruned; an older chat refills on resume
@@ -399,22 +399,25 @@ async function releaseAwake($: EngineInterface) {
 // Renamed with Claude Code's own /rename, only when the badges change; the title itself is read from
 // the transcript's end each time, so a rename of the user's own (or the app's) is kept.
 const TITLE_TAIL = 1024 * 1024 // the title is written again every few turns: the last MiB holds it
-const TITLE_RETRY_MS = 15_000 // no title yet, or /rename refused (a turn is starting): try again later
+const TITLE_RETRY_MS = 15_000 // no title yet, a question waiting for its answer, or /rename refused (a turn is starting): try again later
 let titleShown: string | undefined // the badges on the title now, as this process last set them
 let titleTriedAt = 0
 let isTitleBusy = false
 
-async function currentTitle($: EngineInterface): Promise<string | undefined> {
+async function transcriptTail($: EngineInterface): Promise<string> {
   const path = transcriptPath ?? transcriptGuess(await $.session.cwd(), await $.session.id(), await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))
   const size = (await $.fs.stat(path).catch(() => undefined))?.size ?? 0
-  if (!size) return undefined
+  if (!size) return ''
   const offset = Math.max(0, size - TITLE_TAIL)
-  return lastTitle(String(await $.fs.read(path, { offset, length: size - offset })))
+  return String(await $.fs.read(path, { offset, length: size - offset }))
 }
 
 /** Puts `badges` in front of the title; true once the title carries them. */
 async function badgeTitle($: EngineInterface, badges: string): Promise<boolean> {
-  const title = await currentTitle($)
+  const tail = await transcriptTail($)
+  // the rename would close the app's question card before it is answered: wait for the answer
+  if (isQuestionOpen(tail)) return false
+  const title = lastTitle(tail)
   const bare = title && bareTitle(title)
   if (!title || !bare) return false // no title yet (a fresh chat): the next try picks it up
   const want = badgedTitle(bare, badges)
