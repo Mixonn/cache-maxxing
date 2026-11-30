@@ -6,7 +6,7 @@
 
 **See when Claude's prompt cache expires, and what your next message will cost, before you send it.**
 
-[![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.9.2-blue)](CHANGELOG.md)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange)](https://code.claude.com/docs/en/discover-plugins)
 
@@ -229,7 +229,7 @@ A Mac that sleeps sends no pings, and keepwarm stops at wake-up. With **Keepwarm
 
 ## Title badges
 
-The chat's title gets up to two badges in front: 🔥 while keepwarm runs, then 🟢 while the cache is warm or 🟡 once it is within the warning time. An expired cache, a reset one or a chat with no reply yet gets none. The title is changed with Claude Code's own `/rename` (no "renamed" line is left in the chat), and only when the badges change: about three times per idle hour. The rest of the title is read from the transcript each time, so renaming the chat yourself is kept: the badges go in front of your name. A brand-new chat gets its badge once it has a title. While Claude waits for the answer to a question it asked (the desktop app's question with buttons, or `AskUserQuestion`), the title is left alone: a `/rename` then would close the question before you could answer it. The badge catches up once you answer. Closing the chat or the app takes the badges off; after `/clear` the old chat keeps its last badge.
+The chat's title gets up to two badges in front: 🔥 while keepwarm runs, then 🟢 while the cache is warm or 🟡 once it is within the warning time. An expired cache, a reset one or a chat with no reply yet gets none. The title is changed with Claude Code's own `/rename` (no "renamed" line is left in the chat), and only when the badges change: about three times per idle hour. The rest of the title is read from the transcript each time, so renaming the chat yourself is kept: the badges go in front of your name. A brand-new chat gets its badge once it has a title. Nothing is renamed while Claude is still working on a reply: the badge follows once the reply ends. While Claude waits for the answer to a question it asked (the desktop app's question with buttons, or `AskUserQuestion`), the title is left alone: a `/rename` then would close the question before you could answer it. The badge catches up once you answer. Closing the chat or the app takes the badges off; after `/clear` the old chat keeps its last badge.
 
 ## Privacy
 

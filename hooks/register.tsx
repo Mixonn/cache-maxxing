@@ -403,6 +403,9 @@ const TITLE_RETRY_MS = 15_000 // no title yet, a question waiting for its answer
 let titleShown: string | undefined // the badges on the title now, as this process last set them
 let titleTriedAt = 0
 let isTitleBusy = false
+// The chat's own turn is running. A /rename sent now is queued and runs once the turn ends, after
+// whatever it ended on: a question checked for before it was asked is closed by that late rename.
+let isTurnRunning = false
 
 async function transcriptTail($: EngineInterface): Promise<string> {
   const path = transcriptPath ?? transcriptGuess(await $.session.cwd(), await $.session.id(), await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))
@@ -426,7 +429,7 @@ async function badgeTitle($: EngineInterface, badges: string): Promise<boolean> 
 }
 
 async function syncTitle($: EngineInterface, badges: string) {
-  if (badges === titleShown || isTitleBusy) return
+  if (badges === titleShown || isTitleBusy || isTurnRunning) return // mid-turn: the tick after its end renames
   const now = await $.clock.now()
   if (now - titleTriedAt < TITLE_RETRY_MS) return
   isTitleBusy = true
@@ -789,8 +792,15 @@ export const register: Register = (on, options) => {
     return quiet
   })
 
+  // the title badges hold their /rename while the chat's own turn runs; a subagent's turn is not it
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) isTurnRunning = true
+    return next(e)
+  })
+
   // a turn's /cmaxx-stats counts are written once, when it ends
   on('turn.complete', async ($, e, next) => {
+    if (!e.agentId) isTurnRunning = false
     const r = await next(e)
     await flush($).catch(() => {})
     return r

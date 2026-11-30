@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.2] - fork: title badges wait for the reply to end
+
+### Fixed
+- The title badge still closed a question in the desktop app. A `/rename` sent while Claude is working on a reply is not run at once: it waits until the reply ends and then runs, right after the question the reply ended on. The question was checked for when the rename was sent, before it existed. The badges now leave the title alone for the whole reply, and look for an open question only once it has ended.
+
 ## [0.9.1] - fork: title badges wait for an open question
 
 ### Fixed

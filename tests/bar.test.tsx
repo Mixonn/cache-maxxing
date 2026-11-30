@@ -1298,6 +1298,8 @@ function titleEngine(on: On, opts: { title?: string | null; renameRefusals?: num
     file += JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 'chat-1' }) + '\n'
     return { text: `Session renamed to: ${title}` }
   })
+  on('turn.start', (_, e) => ({ turnId: (e as { turnId: string }).turnId }))
+  on('turn.complete', (_, e) => ({ text: (e as { answer: string }).answer }))
   on('process.run', (_, e) => {
     const argv = (e as { argv: string[] }).argv
     shell.push(argv)
@@ -1343,6 +1345,41 @@ test('title badges: no /rename while the app\'s question card waits for its answ
   expect(t.renames()).toEqual([])
   t.append({ type: 'user', message: { role: 'user', content: 'A' } }) // the button pressed
   await t.clock.advance(16_000)
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
+})
+
+test('title badges: no /rename while a turn runs (it would be queued and land on the question card shown at its end)', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  // a /rename sent mid-turn waits for the turn to end and then runs, after any question it ended on
+  await $.turn.start({ text: 'can the invoice be made after the fact?', turnId: 't1' })
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(40_000)
+  expect(t.renames()).toEqual([])
+  // a subagent's turn ending is not the chat's turn ending
+  await $.turn.start({ text: 'look around', turnId: 'a1', agentId: 'sub-1' })
+  await $.turn.complete({ answer: 'found it', durationMs: 1, isAborted: false, turnId: 'a1', agentId: 'sub-1', reason: 'answer' })
+  await t.clock.advance(16_000)
+  expect(t.renames()).toEqual([])
+  t.append({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'w1', name: 'mcp__ccd_turn__wrap_up', input: { recap: 'Read it.', ask: 'What about the spent part?', actions: [{ label: 'Only the rest' }] } }] } })
+  t.append({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'shown' }] } })
+  await $.turn.complete({ answer: 'Yes, but…', durationMs: 90_000, isAborted: false, turnId: 't1', reason: 'answer' })
+  await t.clock.advance(40_000)
+  expect(t.renames()).toEqual([]) // the turn ended on a question: still held
+  t.append({ type: 'user', message: { role: 'user', content: 'Only the rest' } })
+  await t.clock.advance(16_000)
+  expect(t.renames()).toEqual(['🟢 Fix the parser'])
+})
+
+test('title badges: renamed within seconds of a turn that ends without a question', async ($, on) => {
+  const t = titleEngine(on)
+  await startWithTranscript($)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await t.reply($, { read: 100_000, write: 0 })
+  await t.clock.advance(20_000)
+  expect(t.renames()).toEqual([])
+  await $.turn.complete({ answer: 'Done.', durationMs: 20_000, isAborted: false, turnId: 't1', reason: 'answer' })
+  await t.clock.advance(2_000)
   expect(t.renames()).toEqual(['🟢 Fix the parser'])
 })
 

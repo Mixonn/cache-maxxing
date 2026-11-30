@@ -1,6 +1,6 @@
 {
   "name": "cache-maxxing",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Shows how long Claude's chat memory (prompt cache) stays active and what your next message costs, asks before an expensive message, keeps the cache warm while you are away when you ask, and compacts big unfinished chats on its own before that memory expires",
   "types": "./types/index.d.ts",
   "userConfig": {
